@@ -1,0 +1,239 @@
+--[[
+    Mobile Fly GUI Script for Roblox (Delta, Phone) — Final
+    Полностью сенсорное управление: крестовина WASD, кнопки вверх/вниз.
+    Переключение полёта и регулировка скорости.
+    Красивый адаптивный интерфейс.
+--]]
+
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
+
+local flying = false
+local flySpeed = 50
+
+-- Флаги направлений (true, пока палец на кнопке)
+local flags = {
+    forward = false,
+    backward = false,
+    left = false,
+    right = false,
+    up = false,
+    down = false
+}
+
+local bodyGyro, bodyVelocity
+
+local function createMovers(parent)
+    local gyro = Instance.new("BodyGyro")
+    gyro.P = 9e4
+    gyro.maxTorque = Vector3.new(9e9, 9e9, 9e9)
+    gyro.cframe = parent.CFrame
+    gyro.Parent = parent
+
+    local vel = Instance.new("BodyVelocity")
+    vel.velocity = Vector3.zero
+    vel.maxForce = Vector3.new(9e9, 9e9, 9e9)
+    vel.Parent = parent
+
+    return gyro, vel
+end
+
+bodyGyro, bodyVelocity = createMovers(rootPart)
+
+-- === ГЛАВНЫЙ GUI ===
+local gui = Instance.new("ScreenGui")
+gui.Name = "FlyMobile_GUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- Вспомогательная функция создания кнопки
+local function createButton(name, text, size, position, parent, textSize, color)
+    local btn = Instance.new("TextButton")
+    btn.Name = name
+    btn.Size = size
+    btn.Position = position
+    btn.BackgroundColor3 = color or Color3.fromRGB(30, 30, 30)
+    btn.BackgroundTransparency = 0.25
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = textSize or 22
+    btn.BorderSizePixel = 0
+    btn.AutoButtonColor = false
+    btn.Parent = parent
+
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 14)
+    local stroke = Instance.new("UIStroke", btn)
+    stroke.Thickness = 2
+    stroke.Color = Color3.fromRGB(80, 80, 80)
+    stroke.Transparency = 0.4
+
+    return btn
+end
+
+-- Кнопка FLY ON/OFF (сверху по центру)
+local toggleBtn = createButton("ToggleFly", "FLY: OFF", 
+    UDim2.new(0.4, 0, 0.08, 0), 
+    UDim2.new(0.3, 0, 0.05, 0), 
+    gui, 24, Color3.fromRGB(220, 60, 60))
+
+-- Панель скорости
+local speedFrame = Instance.new("Frame")
+speedFrame.Size = UDim2.new(0.4, 0, 0.1, 0)
+speedFrame.Position = UDim2.new(0.3, 0, 0.15, 0)
+speedFrame.BackgroundTransparency = 1
+speedFrame.Parent = gui
+
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Size = UDim2.new(1, 0, 0.4, 0)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Text = "Speed: 50"
+speedLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedLabel.Font = Enum.Font.GothamMedium
+speedLabel.TextSize = 18
+speedLabel.Parent = speedFrame
+
+local minusBtn = createButton("Minus", "–", 
+    UDim2.new(0.35, 0, 0.55, 0), 
+    UDim2.new(0, 0, 0.5, 0), 
+    speedFrame, 28, Color3.fromRGB(60, 60, 60))
+local plusBtn = createButton("Plus", "+", 
+    UDim2.new(0.35, 0, 0.55, 0), 
+    UDim2.new(0.65, 0, 0.5, 0), 
+    speedFrame, 28, Color3.fromRGB(60, 60, 60))
+
+-- Крестовина (WASD) — левый нижний угол
+local dpadSize = UDim2.new(0.16, 0, 0.16, 0)  -- адаптивный размер
+local dpadSpacing = 0.02
+
+local wasdFrame = Instance.new("Frame")
+wasdFrame.Size = UDim2.new(0.36, 0, 0.36, 0)
+wasdFrame.Position = UDim2.new(0.03, 0, 1, -0.38)
+wasdFrame.BackgroundTransparency = 1
+wasdFrame.Parent = gui
+
+-- Позиции кнопок в сетке 3x3, центральная пустая
+local function makeDpadButton(name, text, x, y, flagKey)
+    local btn = createButton(name, text, 
+        dpadSize, 
+        UDim2.new(x, 0, y, 0), 
+        wasdFrame, 30, Color3.fromRGB(40, 40, 40))
+    -- Удержание
+    btn.MouseButton1Down:Connect(function()
+        flags[flagKey] = true
+    end)
+    btn.MouseButton1Up:Connect(function()
+        flags[flagKey] = false
+    end)
+    btn.MouseLeave:Connect(function()
+        flags[flagKey] = false
+    end)
+    return btn
+end
+
+-- W
+makeDpadButton("W", "▲", 0.33, 0, "forward")
+-- A
+makeDpadButton("A", "◄", 0, 0.33, "left")
+-- S
+makeDpadButton("S", "▼", 0.33, 0.66, "backward")
+-- D
+makeDpadButton("D", "►", 0.66, 0.33, "right")
+
+-- Кнопки Up/Down — правый нижний угол
+local udFrame = Instance.new("Frame")
+udFrame.Size = UDim2.new(0.16, 0, 0.36, 0)
+udFrame.Position = UDim2.new(1, -0.19, 1, -0.38)
+udFrame.BackgroundTransparency = 1
+udFrame.Parent = gui
+
+local btnUp = createButton("Up", "⬆", 
+    UDim2.new(1, 0, 0.45, 0), 
+    UDim2.new(0, 0, 0, 0), 
+    udFrame, 28, Color3.fromRGB(40, 40, 40))
+btnUp.MouseButton1Down:Connect(function() flags.up = true end)
+btnUp.MouseButton1Up:Connect(function() flags.up = false end)
+btnUp.MouseLeave:Connect(function() flags.up = false end)
+
+local btnDown = createButton("Down", "⬇", 
+    UDim2.new(1, 0, 0.45, 0), 
+    UDim2.new(0, 0, 0.55, 0), 
+    udFrame, 28, Color3.fromRGB(40, 40, 40))
+btnDown.MouseButton1Down:Connect(function() flags.down = true end)
+btnDown.MouseButton1Up:Connect(function() flags.down = false end)
+btnDown.MouseLeave:Connect(function() flags.down = false end)
+
+-- === ФУНКЦИОНАЛ ПОЛЁТА ===
+local function setFlying(state)
+    flying = state
+    if flying then
+        if humanoid and humanoid.Parent then
+            humanoid.PlatformStand = true
+        end
+        if bodyGyro and rootPart then
+            bodyGyro.cframe = rootPart.CFrame
+        end
+        toggleBtn.Text = "FLY: ON"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(40, 180, 40)
+    else
+        if humanoid and humanoid.Parent then
+            humanoid.PlatformStand = false
+        end
+        if bodyVelocity then
+            bodyVelocity.velocity = Vector3.zero
+        end
+        toggleBtn.Text = "FLY: OFF"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+    end
+end
+
+toggleBtn.MouseButton1Down:Connect(function()
+    setFlying(not flying)
+end)
+
+-- Регулировка скорости
+minusBtn.MouseButton1Down:Connect(function()
+    flySpeed = math.max(5, flySpeed - 5)
+    speedLabel.Text = "Speed: " .. flySpeed
+end)
+plusBtn.MouseButton1Down:Connect(function()
+    flySpeed = math.min(500, flySpeed + 5)
+    speedLabel.Text = "Speed: " .. flySpeed
+end)
+
+-- Цикл движения
+local uis = game:GetService("UserInputService")
+game:GetService("RunService").RenderStepped:Connect(function()
+    if flying and character and rootPart then
+        local camera = workspace.CurrentCamera
+        local moveDir = Vector3.zero
+
+        if flags.forward then moveDir = moveDir + camera.CFrame.LookVector end
+        if flags.backward then moveDir = moveDir - camera.CFrame.LookVector end
+        if flags.left then moveDir = moveDir - camera.CFrame.RightVector end
+        if flags.right then moveDir = moveDir + camera.CFrame.RightVector end
+        if flags.up then moveDir = moveDir + Vector3.new(0, 1, 0) end
+        if flags.down then moveDir = moveDir - Vector3.new(0, 1, 0) end
+
+        if bodyVelocity then
+            bodyVelocity.velocity = moveDir * flySpeed
+        end
+        if bodyGyro then
+            bodyGyro.cframe = camera.CFrame
+        end
+    end
+end)
+
+-- Обработка респавна
+player.CharacterAdded:Connect(function(newChar)
+    character = newChar
+    humanoid = character:WaitForChild("Humanoid")
+    rootPart = character:WaitForChild("HumanoidRootPart")
+    bodyGyro, bodyVelocity = createMovers(rootPart)
+
+    if flying then
+        humanoid.PlatformStand = true
+    end
+end)
